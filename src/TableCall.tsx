@@ -222,9 +222,7 @@ const TableCall: React.FC<TableCallProps> = ({ branch, tableId }) => {
           )}
 
           <a 
-            href="https://vk.ru/app54845340"
-            target="_blank" 
-            rel="noopener noreferrer"
+            href={`/games/${encodeURIComponent(branch)}/${tableId}`}
             className="call-button games-link"
           >
             <span className="call-icon">🎲</span>

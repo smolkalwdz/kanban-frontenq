@@ -4,6 +4,7 @@ import Board from './Board';
 import AdminPanel from './AdminPanel';
 import LoginForm from './LoginForm';
 import TableCall from './TableCall';
+import GameCatalog from './GameCatalog';
 import QRGenerator from './QRGenerator';
 import './App.css';
 
@@ -32,6 +33,16 @@ function TableCallPage() {
   }
   
   return <TableCall branch={decodeURIComponent(branch)} tableId={tableId} />;
+}
+
+function GameCatalogPage() {
+  const { branch, tableId } = useParams<{ branch: string; tableId: string }>();
+
+  if (!branch || !tableId) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <GameCatalog branch={decodeURIComponent(branch)} tableId={tableId} />;
 }
 
 // Защищенный роут для канбан-доски
@@ -178,6 +189,7 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<ProtectedBoard />} />
         <Route path="/table/:branch/:tableId" element={<TableCallPage />} />
+        <Route path="/games/:branch/:tableId" element={<GameCatalogPage />} />
         <Route path="/qr-generator" element={isAuthenticated() ? <QRGenerator /> : <Navigate to="/login" replace />} />
       </Routes>
     </Router>

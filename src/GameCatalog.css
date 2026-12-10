@@ -1,0 +1,32 @@
+.game-catalog-page {
+  min-height: 100vh;
+  background: #111;
+  display: flex;
+  flex-direction: column;
+}
+
+.game-catalog-back {
+  position: fixed;
+  z-index: 2;
+  top: 16px;
+  left: 16px;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(17, 17, 17, 0.92);
+  color: #fff;
+  font: 600 14px 'Montserrat', Arial, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+.game-catalog-back:hover {
+  background: #2a2a2a;
+}
+
+.game-catalog-frame {
+  width: 100%;
+  min-height: 100vh;
+  border: 0;
+  display: block;
+}
