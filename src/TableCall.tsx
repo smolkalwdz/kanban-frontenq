@@ -222,7 +222,7 @@ const TableCall: React.FC<TableCallProps> = ({ branch, tableId }) => {
           )}
 
           <a 
-            href="https://vk.com/@dungeon_samara-vo-chto-poigrat-v-taim-kafe-dungeon" 
+            href="https://vk.ru/app54845340"
             target="_blank" 
             rel="noopener noreferrer"
             className="call-button games-link"
