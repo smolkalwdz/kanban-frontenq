@@ -283,6 +283,7 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     lastSeen?: string | null;
     lastNotice?: {
       text: string;
+      imageUrl?: string | null;
       durationSec: number | null;
       at: string;
       deliveredAt?: string | null;
@@ -469,6 +470,32 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     } catch (error) {
       console.error('Ошибка отправки сообщения на TV:', error);
       alert('Ошибка отправки сообщения на TV');
+    }
+  };
+
+  // Быстрая служебная плашка: просьба убрать ноги со стола. Картинка хранится
+  // на API и показывается только на телевизоре выбранной зоны 10 секунд.
+  const handleSendFeetOffTable = async (tableId: number) => {
+    try {
+      const res = await fetch(`${API_URL}/api/tv/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tableId,
+          text: 'Уберите, пожалуйста, ноги со стола — для этого есть нижняя полка',
+          imageUrl: `${API_URL}/tv-notices/feet-off-table.png`,
+          durationSec: 10,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      loadTvControlStatus(tableId);
+      setContextMenu(null);
+    } catch (error) {
+      console.error('Ошибка отправки служебной плашки на TV:', error);
+      alert('Не удалось показать сообщение на TV');
     }
   };
 
@@ -3180,7 +3207,7 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
                 </div>
                 <div style={{ color: '#6b7280', lineHeight: 1.35 }}>
                   сообщение: {contextMenuTvStatus.lastNotice
-                    ? `“${contextMenuTvStatus.lastNotice.text.slice(0, 32)}${contextMenuTvStatus.lastNotice.text.length > 32 ? '…' : ''}” ${new Date(contextMenuTvStatus.lastNotice.at).toLocaleTimeString('ru-RU')}${contextMenuTvStatus.lastNotice.deliveredAt ? ` · доставлено ${new Date(contextMenuTvStatus.lastNotice.deliveredAt).toLocaleTimeString('ru-RU')}` : ' · ждёт TV'}`
+                    ? `${contextMenuTvStatus.lastNotice.imageUrl ? '🖼️ ' : ''}“${contextMenuTvStatus.lastNotice.text.slice(0, 32)}${contextMenuTvStatus.lastNotice.text.length > 32 ? '…' : ''}” ${new Date(contextMenuTvStatus.lastNotice.at).toLocaleTimeString('ru-RU')}${contextMenuTvStatus.lastNotice.deliveredAt ? ` · доставлено ${new Date(contextMenuTvStatus.lastNotice.deliveredAt).toLocaleTimeString('ru-RU')}` : ' · ждёт TV'}`
                     : '—'}
                 </div>
               </>
@@ -3277,6 +3304,19 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
             type="button"
           >
             📺 Отправить сообщение на TV
+          </button>
+
+          <button
+            className="context-menu-item"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleSendFeetOffTable(contextMenu.tableId);
+            }}
+            type="button"
+            style={{ fontWeight: 700 }}
+          >
+            🦶 Ноги со стола · 10 сек
           </button>
 
           <div
