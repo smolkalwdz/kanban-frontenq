@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { API_URL } from './config';
-import { AntiSleepZone, findAntiSleepZone } from './antiSleep';
 import {
   PendingVolumeChange,
   createPendingVolumeChange,
@@ -137,6 +136,7 @@ interface TriggeredTaskNotification {
 const TASK_NOTIFICATION_TEST_STORAGE_KEY = 'taskNotificationTestPayload';
 const PACKAGE_ENDING_WARNING_MINUTES = [10, 5];
 const DISMISSED_PACKAGE_ENDED_STORAGE_KEY = 'dismissedPackageEndedNotices';
+const HAPPY_HOURS_END_MINUTE = 18 * 60;
 
 type CardTariffForm = {
   guests: string;
@@ -212,10 +212,8 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
       tableId
     });
     setContextMenuVolume(null);
-    setContextMenuAntiSleep(null);
     loadTvVolume(tableId);
     loadTvControlStatus(tableId);
-    loadTvAntiSleep(tableId);
   };
 
   // Обработчик закрытия контекстного меню
@@ -305,8 +303,6 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     }>;
   } | null>(null);
   const [tvControlBusy, setTvControlBusy] = useState(false);
-  const [contextMenuAntiSleep, setContextMenuAntiSleep] = useState<AntiSleepZone | null>(null);
-  const [antiSleepBusy, setAntiSleepBusy] = useState(false);
 
   // Сводный статус TV всех зон — индикаторы прямо на карточках (включен/выключен,
   // дойдёт ли уведомление до приложения). Данные уже закэшированы на бэкенде,
@@ -345,44 +341,6 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     } catch (error) {
       console.error('Ошибка получения статуса TV:', error);
       setContextMenuTvStatus(null);
-    }
-  };
-
-  const loadTvAntiSleep = async (tableId: number) => {
-    try {
-      const res = await fetch(`${API_URL}/api/tv/anti-sleep`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const zones: AntiSleepZone[] = Array.isArray(data.zones) ? data.zones : [];
-      setContextMenuAntiSleep(findAntiSleepZone(zones, currentBranch, tableId) || null);
-    } catch (error) {
-      console.error('Ошибка получения настройки антисна TV:', error);
-      setContextMenuAntiSleep(null);
-    }
-  };
-
-  const handleTvAntiSleep = async (tableId: number) => {
-    if (!contextMenuAntiSleep) return;
-    setAntiSleepBusy(true);
-    try {
-      const res = await fetch(
-        `${API_URL}/api/tv/anti-sleep/${encodeURIComponent(contextMenuAntiSleep.branch)}/${tableId}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: !contextMenuAntiSleep.enabled }),
-        }
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-      setContextMenuAntiSleep(await res.json());
-    } catch (error) {
-      console.error('Ошибка переключения антисна TV:', error);
-      alert('Не удалось изменить антисон TV');
-    } finally {
-      setAntiSleepBusy(false);
     }
   };
 
@@ -1733,6 +1691,10 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     localStorage.setItem('booking_ended_notified', JSON.stringify(Array.from(keys)));
   };
 
+  // Сохраняем столы со счастливым часом, чтобы погасить TV-плашку, если
+  // карточку удалили или из неё убрали тариф крестиком.
+  const happyHoursTablesRef = useRef<Set<number>>(new Set());
+
   // ========== ЛОГИКА ТАЙМЕРА КУРЕНИЯ ==========
   
   // Функция для получения оставшегося времени таймера курения
@@ -2605,6 +2567,80 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     return () => clearInterval(interval);
   }, [bookings, currentBranch, tables]);
 
+  // Счастливые часы заканчиваются в 18:00. Уведомление кладём в очередь
+  // бэкенда — Tizen заберёт его своим обычным heartbeat, переустанавливать
+  // приложение на телевизорах не требуется.
+  useEffect(() => {
+    const checkHappyHoursAndNotify = async () => {
+      const notified = notifiedEndingBookingsRef.current;
+      const now = getNow();
+      const nowMinutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+      const minutesLeft = HAPPY_HOURS_END_MINUTE - nowMinutes;
+
+      for (const booking of bookings) {
+        if (booking.branch !== currentBranch || !booking.isHappyHours) continue;
+
+        let stage: '10' | '5' | 'ended' | null = null;
+        if (minutesLeft > 0 && minutesLeft <= 10) {
+          stage = minutesLeft <= 5 ? '5' : '10';
+        } else if (minutesLeft <= 0) {
+          stage = 'ended';
+        }
+        if (!stage) continue;
+
+        const notificationKey = `${booking.id}_happy_hours_${now.toDateString()}_${stage}`;
+        if (notified.has(notificationKey)) continue;
+
+        const text = stage === 'ended'
+          ? `Счастливые часы закончились${booking.name ? `, ${booking.name}` : ''}`
+          : `Счастливые часы заканчиваются через ${stage} минут${booking.name ? `, ${booking.name}` : ''}`;
+
+        try {
+          const response = await fetch(`${API_URL}/api/tv/notify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tableId: booking.tableId,
+              text,
+              durationSec: stage === 'ended' ? 4 * 3600 : 15,
+            }),
+          });
+          if (response.ok) {
+            notified.add(notificationKey);
+            saveNotifiedEndingBookings(notified);
+          }
+        } catch (error) {
+          console.error('Ошибка отправки уведомления о счастливых часах:', error);
+        }
+      }
+    };
+
+    checkHappyHoursAndNotify();
+    const interval = setInterval(checkHappyHoursAndNotify, 5 * 1000);
+    return () => clearInterval(interval);
+  }, [bookings, currentBranch]);
+
+  // Если карточка исчезла или из неё удалили счастливые часы, сразу убираем
+  // оставшуюся системную плашку с экрана соответствующего гостя.
+  useEffect(() => {
+    const currentHappyHoursTables = new Set(
+      bookings
+        .filter(booking => booking.branch === currentBranch && booking.isHappyHours)
+        .map(booking => Number(booking.tableId))
+    );
+    const previousHappyHoursTables = happyHoursTablesRef.current;
+    previousHappyHoursTables.forEach(tableId => {
+      if (!currentHappyHoursTables.has(tableId)) {
+        fetch(`${API_URL}/api/tv/clear`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tableId }),
+        }).catch(() => {});
+      }
+    });
+    happyHoursTablesRef.current = currentHappyHoursTables;
+  }, [bookings, currentBranch]);
+
   // ========== КОНЕЦ ЛОГИКИ ПРОВЕРКИ ЗАДАЧ ==========
 
   // Ежедневное уведомление в 17:50, если есть хотя бы одна HH-бронирование в текущем филиале
@@ -3145,7 +3181,7 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
     }
     el.style.top = `${top}px`;
     el.style.left = `${left}px`;
-  }, [contextMenu, contextMenuTvStatus, contextMenuVolume, contextMenuAntiSleep]);
+  }, [contextMenu, contextMenuTvStatus, contextMenuVolume]);
 
   return (
     <div>
@@ -3248,32 +3284,6 @@ const Board: React.FC<BoardProps> = ({ onOpenAdmin }) => {
             type="button"
           >
             ⏹️ Выключить TV
-          </button>
-
-          <button
-            className="context-menu-item"
-            disabled={antiSleepBusy || !contextMenuAntiSleep}
-            aria-pressed={contextMenuAntiSleep?.enabled || false}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              handleTvAntiSleep(contextMenu.tableId);
-            }}
-            type="button"
-            title="Во включённом состоянии TV получает RIGHT каждые 2 минуты"
-            style={contextMenuAntiSleep?.enabled ? {
-              background: '#d1fae5',
-              color: '#065f46',
-              fontWeight: 700,
-            } : undefined}
-          >
-            {antiSleepBusy
-              ? '⏳ Антисон: сохранение…'
-              : !contextMenuAntiSleep
-                ? '🌙 Антисон: нет данных'
-                : contextMenuAntiSleep.enabled
-                  ? '🌙 Антисон ВКЛ — выключить'
-                  : '🌙 Антисон ВЫКЛ — включить'}
           </button>
 
           {/* Переключение входа HDMI (выходит из приложения на внешний источник) */}
